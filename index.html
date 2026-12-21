@@ -19,6 +19,7 @@ main{position:relative}main section{padding:82px 24px;max-width:840px;margin:0 a
 @media(max-width:480px){main section{padding:66px 20px}.polas{grid-template-columns:1fr;max-width:270px;gap:30px}.section-head{margin-bottom:27px}.topbar{padding-left:17px;padding-right:17px}.prayer-card p{font-size:1.45rem}.open-grid{gap:10px}.open-card{min-height:122px}.stage{padding-top:82px;padding-bottom:35px}.gift-scene{margin-top:8px;margin-bottom:4px}}
 @media(max-height:680px){.stage{padding-top:72px;padding-bottom:28px}.gift-scene{transform:scale(.86);margin-top:-2px;margin-bottom:-13px}.cake-scene{transform:scale(.86);margin-top:-14px;margin-bottom:-12px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}.reveal{opacity:1;transform:none}}
+.mic-sensitivity{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px auto 13px;font-size:.82rem;color:var(--muted)}.mic-sensitivity select{font:inherit;color:var(--cream);background:#13382b;border:1px solid var(--line);border-radius:18px;padding:7px 11px;cursor:pointer;color-scheme:dark}.mic-sensitivity select:focus-visible{outline:2px solid var(--bright);outline-offset:3px}
 </style>
 </head>
 <body>
@@ -49,6 +50,7 @@ main{position:relative}main section{padding:82px 24px;max-width:840px;margin:0 a
   </div>
   <p id="hint" class="cake-hint" aria-live="polite">Blow into your microphone or tap each candle to make your wish.</p>
   <div class="mic-meter" id="micMeter" hidden aria-hidden="true"><span></span></div>
+  <div id="micSensitivity" class="mic-sensitivity" hidden><label for="sensitivity">Blow sensitivity</label><select id="sensitivity" aria-label="Blow sensitivity"><option value="low">Lower</option><option value="normal" selected>Normal</option><option value="high">Higher</option></select></div>
   <div class="cake-actions" id="cakeActions"><button class="btn" id="micBtn">Enable microphone</button><button class="btn secondary" id="tapBtn">Blow out all candles</button></div>
   <p class="muted" style="margin-top:13px" id="micPrivacy">Microphone is optional and audio is never recorded or uploaded.</p>
   <div id="cakeDone" hidden><h2 class="celebration-title">Wish made!</h2><p>Happy birthday, my love. ♥</p><div class="cake-actions" style="margin-top:18px"><button class="btn" id="continueBtn">Your surprise continues</button><button class="btn secondary" id="songReplay" disabled>Replay birthday song ♪</button></div></div>
@@ -170,7 +172,6 @@ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const colors=['#ffdf99','#d58b96','#f9f0dc','#4fbd8d','#e7ac57'];
 const at=(e,el)=>{const r=el.getBoundingClientRect();return e && e.clientX ? [e.clientX,e.clientY] : [r.left+r.width/2,r.top+r.height/2]};
 const wait=ms=>new Promise(r=>setTimeout(r,reduce?0:ms));
-const store={get(k){try{return JSON.parse(localStorage.getItem('forJustina-'+k)||'null')}catch{return null}},set(k,v){try{localStorage.setItem('forJustina-'+k,JSON.stringify(v))}catch{}}};
 const brand=$('.brand');brand.lastChild.textContent=' For '+C.name;
 document.title='Happy Birthday, '+C.name;
 $('#gateName').textContent=C.name+'.';
@@ -202,7 +203,6 @@ function decor(kind,n){if(reduce)return;for(let i=0;i<n;i++){const el=document.c
 let micStream=null, micBusy=false;
 let ac=null, master=null, limiter=null, soundOn=!!C.sound, musicTimer=null, musicStep=0, songUntil=0;
 const activeVoices=new Set();
-const LOUD=2.4,MASTER=1.6;/* overall loudness: raise these for louder sound */
 const audioDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function setAudioMode(mode){
   try{if(navigator.audioSession && navigator.audioSession.type!==mode)navigator.audioSession.type=mode}catch(err){/* Older browsers choose their own audio mode. */}
@@ -213,11 +213,11 @@ function audio(){
     setAudioMode('playback');
     if(!ac || ac.state==='closed'){
       const A=window.AudioContext||window.webkitAudioContext;if(!A)return null;
-      ac=new A();master=ac.createGain();master.gain.value=MASTER;
+      ac=new A();master=ac.createGain();master.gain.value=1;
       /* Gentle compression limits overlapping notes without exceeding full volume. */
       if(typeof ac.createDynamicsCompressor==='function'){
         limiter=ac.createDynamicsCompressor();
-        limiter.threshold.value=-12;limiter.knee.value=6;limiter.ratio.value=12;
+        limiter.threshold.value=-6;limiter.knee.value=8;limiter.ratio.value=4;
         limiter.attack.value=.01;limiter.release.value=.2;
         master.connect(limiter);limiter.connect(ac.destination);
       }else master.connect(ac.destination);
@@ -232,7 +232,7 @@ function updateSound(){
   $('#snd').setAttribute('aria-pressed',String(soundOn));
   if(master&&ac && ac.state!=='closed'){
     master.gain.cancelScheduledValues(ac.currentTime);
-    master.gain.setTargetAtTime((soundOn&&!micBusy)?MASTER:0,ac.currentTime,.025);
+    master.gain.setTargetAtTime((soundOn&&!micBusy)?1:0,ac.currentTime,.025);
   }
 }
 function tone(f,t,d,type='sine',v=.08){
@@ -240,7 +240,7 @@ function tone(f,t,d,type='sine',v=.08){
   const o=ac.createOscillator(),g=ac.createGain();
   o.type=type;o.frequency.value=f;
   g.gain.setValueAtTime(.0001,t);
-  g.gain.exponentialRampToValueAtTime(Math.max(.0002,Math.min(.9,v*LOUD)),t+.035);
+  g.gain.exponentialRampToValueAtTime(Math.max(.0002,v),t+.035);
   g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.08,d));
   o.connect(g);g.connect(master);
   activeVoices.add(o);
@@ -300,7 +300,7 @@ async function cakeComplete(){
   if(finishedCake)return;finishedCake=true;
   const wasRecording=micBusy||!!micStream;
   const release=stopMic({restart:false});
-  $('#hint').hidden=true;$('#cakeActions').hidden=true;$('#micPrivacy').hidden=true;$('#cakeDone').hidden=false;
+  $('#hint').hidden=true;$('#cakeActions').hidden=true;$('#micPrivacy').hidden=true;$('#micSensitivity').hidden=true;$('#cakeDone').hidden=false;
   burst(W*.5,H*.43,135);firework(W*.5,H*.30,true);
   if(!reduce){[0,1,2].forEach(i=>setTimeout(()=>firework(W*(.18+i*.32),H*(.17+Math.random()*.18)),i*300));decor('balloon',10)}
   $('#continueBtn').focus({preventScroll:true});
@@ -322,28 +322,51 @@ $('#continueBtn').addEventListener('click',()=>{
    Listen to the raw signal in a silent graph, set an adaptive noise baseline,
    and accept short sustained blows. No strict high-frequency test: wind often
    has mostly low frequencies on phone microphones. */
-let micContext=null,micSource=null,analyser=null,micSilentGain=null,micBoost=null,micRaf=0,micToken=0;
+let micContext=null,micSource=null,analyser=null,micSilentGain=null,micRaf=0,micToken=0;
+const BLOW_PROFILES={
+  low:    {floor:.0100,ratio:1.85,delta:.0040,peak:.034,duration:185,peakRatio:1.85},
+  normal: {floor:.0060,ratio:1.65,delta:.0026,peak:.022,duration:145,peakRatio:1.65},
+  high:   {floor:.0035,ratio:1.45,delta:.0015,peak:.013,duration:115,peakRatio:1.45}
+};
 function makeBlowDetector(start){
-  let baseline=.004,aboveSince=null,last=-Infinity;
+  // Calibrate to the room, then require a sustained intentional blow.
+  // Ordinary breathing, momentary taps and short microphone spikes should not
+  // trigger the candles. The optional selector allows device-specific tuning.
+  const calibration=[];let noiseRms=0,noisePeak=0,aboveSince=null,aboveMs=0,lastHit=null,triggered=false,calibrated=false,lastProfile='normal';
+  const percentile=(values,q)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor((sorted.length-1)*q)]||0};
+  function resetCandidate(){aboveSince=null;aboveMs=0;lastHit=null}
   return {
-    ready(now){return now-start>=550},
-    update(rms,now){
-      if(!Number.isFinite(rms))return false;
-      if(now-start<550){baseline=.90*baseline+.10*rms;return false}
-      // Sensitivity rises the longer nobody has blown, so quiet phone microphones still work.
-      const ramp=Math.min(1,(now-start-550)/7000);
-      const mult=1.7-.45*ramp;
-      const threshold=Math.max(.004,baseline*mult+.0015);
-      if(rms>=threshold){
-        if(aboveSince===null)aboveSince=now;
-        if(now-aboveSince>=80 && now-last>=340){last=now;aboveSince=now;return true}
+    ready(now){return now-start>=700},
+    update(rms,peak,now,profile='normal'){
+      if(triggered||!Number.isFinite(rms)||!Number.isFinite(peak))return false;
+      if(now-start<700){calibration.push([rms,peak]);return false}
+      if(!calibrated){
+        noiseRms=percentile(calibration.map(v=>v[0]),.5);
+        noisePeak=percentile(calibration.map(v=>v[1]),.5);
+        calibrated=true;
+      }
+      if(profile!==lastProfile){resetCandidate();lastProfile=profile}
+      const p=BLOW_PROFILES[profile]||BLOW_PROFILES.normal;
+      const rmsThreshold=Math.max(p.floor,noiseRms*p.ratio,noiseRms+p.delta);
+      const peakThreshold=Math.max(p.peak,noisePeak*p.peakRatio,noisePeak+.005);
+      const rmsHit=rms>=rmsThreshold;
+      const peakHit=peak>=peakThreshold&&rms>=rmsThreshold*.85;
+      if(rmsHit||peakHit){
+        if(aboveSince===null||lastHit===null||now-lastHit>45){aboveSince=now;aboveMs=0}
+        else aboveMs+=Math.min(25,now-lastHit);
+        lastHit=now;
+        if(now-aboveSince>=p.duration&&aboveMs>=p.duration*.8){triggered=true;return true}
       }else{
-        aboveSince=null;
-        baseline=.985*baseline+.015*rms;
+        // Tolerate a brief dip between microphone frames, but not random noise.
+        if(lastHit!==null&&now-lastHit>45)resetCandidate();
+        if(aboveSince===null){
+          noiseRms=.995*noiseRms+.005*rms;
+          noisePeak=.995*noisePeak+.005*peak;
+        }
       }
       return false;
     }
-  }
+  };
 }
 async function startMic(){
   if(finishedCake)return;
@@ -379,30 +402,43 @@ async function startMic(){
     analyser=micContext.createAnalyser();analyser.fftSize=2048;
     // An explicit zero-gain sink keeps the analyser processing without feedback.
     micSilentGain=micContext.createGain();micSilentGain.gain.value=0;
-    micBoost=micContext.createGain();micBoost.gain.value=6; /* amplify quiet phone mics */
-    micSource.connect(micBoost);micBoost.connect(analyser);analyser.connect(micSilentGain);micSilentGain.connect(micContext.destination);
+    micSource.connect(analyser);analyser.connect(micSilentGain);micSilentGain.connect(micContext.destination);
     const floats=new Float32Array(analyser.fftSize),bytes=new Uint8Array(analyser.fftSize);
-    const detector=makeBlowDetector(performance.now());let ready=false;
+    const detector=makeBlowDetector(performance.now());let ready=false,blowTriggered=false;
     $('#micBtn').textContent='Stop microphone';$('#micBtn').disabled=false;
-    $('#micMeter').hidden=false;$('#micMeter span').style.width='0%';
+    $('#micMeter').hidden=false;$('#micMeter span').style.width='0%';$('#micSensitivity').hidden=false;
     $('#hint').textContent='Getting ready… keep quiet for a moment.';
     for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{
       if(token===micToken&&!finishedCake){$('#hint').textContent='Microphone disconnected. Tap the candles or enable it again.';stopMic()}
     },{once:true});
     const loop=t=>{
-      if(!analyser||token!==micToken||finishedCake)return;
-      let squares=0;
+      if(!analyser||token!==micToken||finishedCake||blowTriggered)return;
+      let sum=0,squares=0,min=1,max=-1;
       if(typeof analyser.getFloatTimeDomainData==='function'){
         analyser.getFloatTimeDomainData(floats);
-        for(const value of floats)squares+=value*value;
+        for(const v of floats){sum+=v;squares+=v*v;min=Math.min(min,v);max=Math.max(max,v)}
       }else{
         analyser.getByteTimeDomainData(bytes);
-        for(const value of bytes){const normalized=(value-128)/128;squares+=normalized*normalized}
+        for(const value of bytes){const v=(value-128)/128;sum+=v;squares+=v*v;min=Math.min(min,v);max=Math.max(max,v)}
       }
-      const rms=Math.sqrt(squares/analyser.fftSize);
-      $('#micMeter span').style.width=Math.min(100,rms*260)+'%';
-      if(!ready&&detector.ready(t)){ready=true;$('#hint').textContent='Make your wish. Now blow firmly, close to the bottom of your phone!'}
-      if(detector.update(rms,t)){const candle=$('.candle:not(.out)');if(candle)extinguish(candle)}
+      // Remove DC offset before measuring RMS; peak-to-peak also catches
+      // short and low-frequency puffs which phone microphones may attenuate.
+      const mean=sum/analyser.fftSize;
+      const rms=Math.sqrt(Math.max(0,squares/analyser.fftSize-mean*mean));
+      const peak=(max-min)/2;
+      $('#micMeter span').style.width=Math.min(100,Math.max(rms*3500,peak*850))+'%';
+      if(!ready&&detector.ready(t)){ready=true;$('#hint').textContent='Make your wish. Now give the candles a deliberate blow!'}
+      if(detector.update(rms,peak,t,$('#sensitivity').value)){
+        blowTriggered=true;
+        $('#micMeter span').style.width='100%';
+        $('#hint').textContent='I heard your wish! ✨';
+        // One detected breath extinguishes all remaining candles in a brief
+        // sequence; manual taps still extinguish individual candles.
+        $$('.candle:not(.out)').forEach((c,i)=>setTimeout(()=>{
+          if(token===micToken&&!finishedCake)extinguish(c);
+        },i*100));
+        return;
+      }
       if(analyser&&!finishedCake&&token===micToken)micRaf=requestAnimationFrame(loop);
     };
     micRaf=requestAnimationFrame(loop);
@@ -416,10 +452,10 @@ async function stopMic({restart=true}={}){
   const token=++micToken,wasBusy=micBusy||!!micStream||!!micContext;
   cancelAnimationFrame(micRaf);micRaf=0;
   if(micStream){micStream.getTracks().forEach(track=>track.stop());micStream=null}
-  for(const node of [micSource,micBoost,analyser,micSilentGain])if(node){try{node.disconnect()}catch{}}
-  micSource=null;micBoost=null;analyser=null;micSilentGain=null;
+  for(const node of [micSource,analyser,micSilentGain])if(node){try{node.disconnect()}catch{}}
+  micSource=null;analyser=null;micSilentGain=null;
   const oldContext=micContext;micContext=null;
-  $('#micMeter').hidden=true;
+  $('#micMeter').hidden=true;$('#micSensitivity').hidden=true;
   if(wasBusy){
     $('#micBtn').disabled=true;$('#micBtn').textContent='Releasing microphone…';
     if(oldContext&&oldContext.state!=='closed'){try{await Promise.race([oldContext.close(),audioDelay(350)])}catch{}}
@@ -459,10 +495,26 @@ C.photos.forEach((p,i)=>{const b=document.createElement('button');b.className='p
 let wishPool=[],wishN=0,lastWish=-1;
 function fillWishes(){wishPool=C.wishes.map((_,i)=>i);for(let i=wishPool.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[wishPool[i],wishPool[j]]=[wishPool[j],wishPool[i]]}if(wishPool.length>1&&wishPool[0]===lastWish)[wishPool[0],wishPool[1]]=[wishPool[1],wishPool[0]];wishN=0}
 fillWishes();$('#wishBtn').addEventListener('click',e=>{if(!wishPool.length)fillWishes();let i=wishPool.shift();lastWish=i;wishN++;$('#wish').textContent=C.wishes[i];$('#wish').classList.remove('drawn');$('#jarVisual').classList.remove('shake');void $('#wish').offsetWidth;$('#wish').classList.add('drawn');$('#jarVisual').classList.add('shake');$('#wishCount').textContent=wishN+' of '+C.wishes.length+' wishes opened';$('#wishBtn').textContent=wishPool.length?'Pull another wish ✦':'Refill the jar ♡';burst(...at(e,$('#wishBtn')),27,'spark');chime()});
-/* Open-when letters, with local-only memory of opened envelopes. */
-let readLetters=new Set(store.get('opened')||[]);let opener=null;
-C.openWhen.forEach(([title,msg],i)=>{const b=document.createElement('button');b.className='open-card'+(readLetters.has(i)?' opened':'');b.innerHTML='<span class="mini-envelope" aria-hidden="true"><span>♥</span></span><span></span>';b.lastChild.textContent=title;b.addEventListener('click',()=>{opener=b;readLetters.add(i);store.set('opened',[...readLetters]);b.classList.add('opened');$('#dialogTitle').textContent=title;$('#dialogBody').textContent=msg;chime();$('#letterDialog').showModal()});$('#openGrid').append(b)});
-$('#closeDialog').addEventListener('click',()=>$('#letterDialog').close());$('#letterDialog').addEventListener('click',e=>{if(e.target===$('#letterDialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close()}});$('#letterDialog').addEventListener('close',()=>opener?.focus());
+/* Open-when letters start sealed on every fresh visit or replay.
+   Their appearance changes only when the visitor actually opens one;
+   nothing is read from or written to persistent browser storage. */
+let opener=null;
+C.openWhen.forEach(([title,msg])=>{
+  const b=document.createElement('button');
+  b.className='open-card';
+  b.setAttribute('aria-expanded','false');
+  b.innerHTML='<span class="mini-envelope" aria-hidden="true"><span>♥</span></span><span></span>';
+  b.lastChild.textContent=title;
+  b.addEventListener('click',()=>{
+    opener=b;b.classList.add('opened');b.setAttribute('aria-expanded','true');
+    $('#dialogTitle').textContent=title;$('#dialogBody').textContent=msg;
+    chime();$('#letterDialog').showModal();
+  });
+  $('#openGrid').append(b);
+});
+$('#closeDialog').addEventListener('click',()=>$('#letterDialog').close());
+$('#letterDialog').addEventListener('click',e=>{if(e.target===$('#letterDialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close()}});
+$('#letterDialog').addEventListener('close',()=>{if(opener){opener.setAttribute('aria-expanded','false');opener.focus()}});
 /* Grand finale: responsive, gently beating particle heart and celebratory effects. */
 let finalSeen=false,heartRAF=0,heartStart=0,heartDots=[];
 const heartCanvas=$('#heartCanvas'),hc=heartCanvas.getContext('2d');
