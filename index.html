@@ -19,7 +19,6 @@ main{position:relative}main section{padding:82px 24px;max-width:840px;margin:0 a
 @media(max-width:480px){main section{padding:66px 20px}.polas{grid-template-columns:1fr;max-width:270px;gap:30px}.section-head{margin-bottom:27px}.topbar{padding-left:17px;padding-right:17px}.prayer-card p{font-size:1.45rem}.open-grid{gap:10px}.open-card{min-height:122px}.stage{padding-top:82px;padding-bottom:35px}.gift-scene{margin-top:8px;margin-bottom:4px}}
 @media(max-height:680px){.stage{padding-top:72px;padding-bottom:28px}.gift-scene{transform:scale(.86);margin-top:-2px;margin-bottom:-13px}.cake-scene{transform:scale(.86);margin-top:-14px;margin-bottom:-12px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}.reveal{opacity:1;transform:none}}
-.mic-sensitivity{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px auto 13px;font-size:.82rem;color:var(--muted)}.mic-sensitivity select{font:inherit;color:var(--cream);background:#13382b;border:1px solid var(--line);border-radius:18px;padding:7px 11px;cursor:pointer;color-scheme:dark}.mic-sensitivity select:focus-visible{outline:2px solid var(--bright);outline-offset:3px}
 </style>
 </head>
 <body>
@@ -50,7 +49,6 @@ main{position:relative}main section{padding:82px 24px;max-width:840px;margin:0 a
   </div>
   <p id="hint" class="cake-hint" aria-live="polite">Blow into your microphone or tap each candle to make your wish.</p>
   <div class="mic-meter" id="micMeter" hidden aria-hidden="true"><span></span></div>
-  <div id="micSensitivity" class="mic-sensitivity" hidden><label for="sensitivity">Blow sensitivity</label><select id="sensitivity" aria-label="Blow sensitivity"><option value="low">Lower</option><option value="normal" selected>Normal</option><option value="high">Higher</option></select></div>
   <div class="cake-actions" id="cakeActions"><button class="btn" id="micBtn">Enable microphone</button><button class="btn secondary" id="tapBtn">Blow out all candles</button></div>
   <p class="muted" style="margin-top:13px" id="micPrivacy">Microphone is optional and audio is never recorded or uploaded.</p>
   <div id="cakeDone" hidden><h2 class="celebration-title">Wish made!</h2><p>Happy birthday, my love. ♥</p><div class="cake-actions" style="margin-top:18px"><button class="btn" id="continueBtn">Your surprise continues</button><button class="btn secondary" id="songReplay" disabled>Replay birthday song ♪</button></div></div>
@@ -300,7 +298,7 @@ async function cakeComplete(){
   if(finishedCake)return;finishedCake=true;
   const wasRecording=micBusy||!!micStream;
   const release=stopMic({restart:false});
-  $('#hint').hidden=true;$('#cakeActions').hidden=true;$('#micPrivacy').hidden=true;$('#micSensitivity').hidden=true;$('#cakeDone').hidden=false;
+  $('#hint').hidden=true;$('#cakeActions').hidden=true;$('#micPrivacy').hidden=true;$('#cakeDone').hidden=false;
   burst(W*.5,H*.43,135);firework(W*.5,H*.30,true);
   if(!reduce){[0,1,2].forEach(i=>setTimeout(()=>firework(W*(.18+i*.32),H*(.17+Math.random()*.18)),i*300));decor('balloon',10)}
   $('#continueBtn').focus({preventScroll:true});
@@ -406,7 +404,7 @@ async function startMic(){
     const floats=new Float32Array(analyser.fftSize),bytes=new Uint8Array(analyser.fftSize);
     const detector=makeBlowDetector(performance.now());let ready=false,blowTriggered=false;
     $('#micBtn').textContent='Stop microphone';$('#micBtn').disabled=false;
-    $('#micMeter').hidden=false;$('#micMeter span').style.width='0%';$('#micSensitivity').hidden=false;
+    $('#micMeter').hidden=false;$('#micMeter span').style.width='0%';
     $('#hint').textContent='Getting ready… keep quiet for a moment.';
     for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{
       if(token===micToken&&!finishedCake){$('#hint').textContent='Microphone disconnected. Tap the candles or enable it again.';stopMic()}
@@ -428,7 +426,7 @@ async function startMic(){
       const peak=(max-min)/2;
       $('#micMeter span').style.width=Math.min(100,Math.max(rms*3500,peak*850))+'%';
       if(!ready&&detector.ready(t)){ready=true;$('#hint').textContent='Make your wish. Now give the candles a deliberate blow!'}
-      if(detector.update(rms,peak,t,$('#sensitivity').value)){
+      if(detector.update(rms,peak,t,'low')){
         blowTriggered=true;
         $('#micMeter span').style.width='100%';
         $('#hint').textContent='I heard your wish! ✨';
@@ -455,7 +453,7 @@ async function stopMic({restart=true}={}){
   for(const node of [micSource,analyser,micSilentGain])if(node){try{node.disconnect()}catch{}}
   micSource=null;analyser=null;micSilentGain=null;
   const oldContext=micContext;micContext=null;
-  $('#micMeter').hidden=true;$('#micSensitivity').hidden=true;
+  $('#micMeter').hidden=true;
   if(wasBusy){
     $('#micBtn').disabled=true;$('#micBtn').textContent='Releasing microphone…';
     if(oldContext&&oldContext.state!=='closed'){try{await Promise.race([oldContext.close(),audioDelay(350)])}catch{}}
