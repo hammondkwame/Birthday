@@ -51,7 +51,7 @@ main{position:relative}main section{padding:82px 24px;max-width:840px;margin:0 a
   <div class="mic-meter" id="micMeter" hidden aria-hidden="true"><span></span></div>
   <div class="cake-actions" id="cakeActions"><button class="btn" id="micBtn">Enable microphone</button><button class="btn secondary" id="tapBtn">Blow out all candles</button></div>
   <p class="muted" style="margin-top:13px" id="micPrivacy">Microphone is optional and audio is never recorded or uploaded.</p>
-  <div id="cakeDone" hidden><h2 class="celebration-title">Wish made!</h2><p>Happy birthday, my love. ♥</p><button class="btn" id="continueBtn" style="margin-top:18px">Your surprise continues</button></div>
+  <div id="cakeDone" hidden><h2 class="celebration-title">Wish made!</h2><p>Happy birthday, my love. ♥</p><div class="cake-actions" style="margin-top:18px"><button class="btn" id="continueBtn">Your surprise continues</button><button class="btn secondary" id="songReplay" disabled>Replay birthday song ♪</button></div></div>
 </div>
 </section>
 <main id="main" hidden>
@@ -196,46 +196,245 @@ function burst(x,y,n=42,kind='confetti'){if(reduce)n=Math.min(n,8);for(let i=0;i
 function firework(x,y,heart=false){let n=reduce?12:75;for(let i=0;i<n;i++){let a=i/n*6.283,scale=.35+Math.random()*.05,v=3.5+Math.random()*2, vx=heart?16*Math.sin(a)**3*scale:Math.cos(a)*v,vy=heart?-(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))*scale:Math.sin(a)*v;addPart({x,y,vx,vy,r:.9+Math.random()*1.8,color:i%4===0?'#fff4cc':heart?'#f2a4b0':'#eec67d',g:.035,rot:0,spin:0,kind:'spark',life:65+Math.random()*18})}runFx()}
 let lastTrail=0;addEventListener('pointermove',e=>{if(reduce||e.pointerType==='touch'||performance.now()-lastTrail<65)return;lastTrail=performance.now();addPart({x:e.clientX,y:e.clientY,vx:(Math.random()-.5)*1.2,vy:-.4,r:1.6,color:'#ffe1a0',g:.015,rot:0,spin:0,kind:'spark',life:20});runFx()},{passive:true});
 function decor(kind,n){if(reduce)return;for(let i=0;i<n;i++){const el=document.createElement(kind==='balloon'?'button':'span');el.className=kind;el.style.setProperty('--left',(6+Math.random()*86)+'vw');el.style.setProperty('--time',(7+Math.random()*6)+'s');el.style.setProperty('--drift',(Math.random()*180-90)+'px');el.style.animationDelay=(Math.random()*2.6)+'s';if(kind==='balloon'){el.setAttribute('aria-label','Pop celebration balloon');el.style.setProperty('--color',colors[i%colors.length]);el.addEventListener('click',e=>{burst(...at(e,el),25,'heart');pop();el.remove()})}else el.setAttribute('aria-hidden','true');el.addEventListener('animationend',()=>el.remove(),{once:true});document.body.append(el)}}
-/* Original synthesized birthday melody plus a soft, original instrumental ambience.
-   Sound only begins after a user gesture. No third-party audio files required. */
-let micStream=null;let ac=null, master=null, soundOn=!!C.sound, musicTimer=null, musicStep=0;
-function audio(){try{if(!ac){const A=window.AudioContext||window.webkitAudioContext;if(!A)return null;ac=new A();master=ac.createGain();master.gain.value=soundOn?1.0:0;master.connect(ac.destination)}if(ac.state==='suspended')ac.resume().catch(()=>{});return ac}catch{return null}}
-function tone(f,t,d,type='sine',v=.08){if(!ac||!master)return;let o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(.0002,v),t+.035);g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.08,d));o.connect(g);g.connect(master);o.start(t);o.stop(t+d+.05)}
-function pop(){if(soundOn&&audio())tone(500+Math.random()*420,ac.currentTime,.16,'triangle',.12)}
-function chime(){if(soundOn&&audio())[523.25,659.25,783.99].forEach((f,i)=>tone(f,ac.currentTime+i*.085,.55,'sine',.085))}
+/* Media mode handover: audio playback is muted before microphone capture.
+   Safari can change its audio routing for recording, so release capture and
+   request normal playback before restarting the birthday song. */
+let micStream=null, micBusy=false;
+let ac=null, master=null, limiter=null, soundOn=!!C.sound, musicTimer=null, musicStep=0, songUntil=0;
+const activeVoices=new Set();
+const audioDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function setAudioMode(mode){
+  try{if(navigator.audioSession && navigator.audioSession.type!==mode)navigator.audioSession.type=mode}catch(err){/* Older browsers choose their own audio mode. */}
+}
+function audio(){
+  if(!soundOn||micBusy)return null;
+  try{
+    setAudioMode('playback');
+    if(!ac || ac.state==='closed'){
+      const A=window.AudioContext||window.webkitAudioContext;if(!A)return null;
+      ac=new A();master=ac.createGain();master.gain.value=1;
+      /* Gentle compression limits overlapping notes without exceeding full volume. */
+      if(typeof ac.createDynamicsCompressor==='function'){
+        limiter=ac.createDynamicsCompressor();
+        limiter.threshold.value=-6;limiter.knee.value=8;limiter.ratio.value=4;
+        limiter.attack.value=.01;limiter.release.value=.2;
+        master.connect(limiter);limiter.connect(ac.destination);
+      }else master.connect(ac.destination);
+    }
+    if(ac.state==='suspended'||ac.state==='interrupted')ac.resume().catch(()=>{});
+    return ac;
+  }catch(err){return null}
+}
+function updateSound(){
+  $('#snd').textContent=soundOn?'♪':'×';
+  $('#snd').setAttribute('aria-label',soundOn?'Mute sound':'Enable sound');
+  $('#snd').setAttribute('aria-pressed',String(soundOn));
+  if(master&&ac && ac.state!=='closed'){
+    master.gain.cancelScheduledValues(ac.currentTime);
+    master.gain.setTargetAtTime((soundOn&&!micBusy)?1:0,ac.currentTime,.025);
+  }
+}
+function tone(f,t,d,type='sine',v=.08){
+  if(!ac||!master||micBusy||!soundOn)return;
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.value=f;
+  g.gain.setValueAtTime(.0001,t);
+  g.gain.exponentialRampToValueAtTime(Math.max(.0002,v),t+.035);
+  g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.08,d));
+  o.connect(g);g.connect(master);
+  activeVoices.add(o);
+  o.onended=()=>{activeVoices.delete(o);try{o.disconnect();g.disconnect()}catch{}};
+  o.start(t);o.stop(t+d+.05);
+}
+function stopVoices(){
+  for(const voice of activeVoices){try{voice.stop()}catch{}}
+  activeVoices.clear();songUntil=0;
+}
+function pop(){if(soundOn&&!micBusy&&audio())tone(510+Math.random()*420,ac.currentTime,.16,'triangle',.16)}
+function chime(){if(soundOn&&!micBusy&&audio())[523.25,659.25,783.99].forEach((f,i)=>tone(f,ac.currentTime+i*.085,.55,'sine',.15))}
 const melody=[[392,.75],[392,.25],[440,1],[392,1],[523,1],[494,2],[392,.75],[392,.25],[440,1],[392,1],[587,1],[523,2],[392,.75],[392,.25],[784,1],[659,1],[523,1],[494,1],[440,1],[698,.75],[698,.25],[659,1],[523,1],[587,1],[523,2]];
-function birthdayTune(){if(!soundOn||!audio())return;let t=ac.currentTime+.08;melody.forEach(([f,d])=>{tone(f,t,d*.44,'triangle',.25);tone(f/2,t,d*.50,'sine',.065);t+=d*.43})}
+function birthdayTune(){
+  if(!soundOn||micBusy||!audio())return;
+  stopVoices();
+  let t=ac.currentTime+.12;
+  melody.forEach(([f,d])=>{
+    tone(f,t,d*.44,'triangle',.36);
+    tone(f/2,t,d*.50,'sine',.10);
+    t+=d*.43;
+  });
+  songUntil=t+.4;
+}
 const progression=[[130.81,196,261.63,329.63],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
-function ambientNote(){if(document.hidden||!soundOn||!ac||micStream)return;let chord=progression[musicStep%4],t=ac.currentTime+.05;chord.forEach((f,i)=>tone(f,t+i*.36,2.7,'sine',i===0?.023:.018));tone(chord[(musicStep+2)%4]*2,t+1.2,1.6,'triangle',.011);musicStep++}
-function startMusic(){if(!soundOn||!audio()||musicTimer)return;ambientNote();musicTimer=setInterval(ambientNote,3100)}
+function ambientNote(){
+  if(document.hidden||!soundOn||!ac||micBusy||ac.currentTime<songUntil)return;
+  if(ac.state!=='running')return;
+  const chord=progression[musicStep%4],t=ac.currentTime+.05;
+  chord.forEach((f,i)=>tone(f,t+i*.36,2.7,'sine',i===0?.080:.060));
+  tone(chord[(musicStep+2)%4]*2,t+1.2,1.6,'triangle',.035);musicStep++;
+}
+function startMusic(){if(!soundOn||micBusy||!audio()||musicTimer)return;ambientNote();musicTimer=setInterval(ambientNote,3100)}
 function stopMusic(){clearInterval(musicTimer);musicTimer=null}
-function updateSound(){$('#snd').textContent=soundOn?'♪':'×';$('#snd').setAttribute('aria-label',soundOn?'Mute sound':'Enable sound');$('#snd').setAttribute('aria-pressed',String(soundOn));if(master&&ac)master.gain.setTargetAtTime((soundOn && !micStream) ? 1.0 : 0,ac.currentTime,.05)}
-updateSound();$('#snd').addEventListener('click',()=>{soundOn=!soundOn;audio();updateSound();if(soundOn){chime();startMusic()}else stopMusic()});
+async function restorePlayback(){
+  setAudioMode('playback');
+  if(!soundOn||micBusy||document.hidden)return;
+  const playback=audio();if(!playback)return;
+  if(playback.state!=='running'){
+    try{await Promise.race([playback.resume(),audioDelay(400)])}catch{}
+  }
+  updateSound();
+}
+updateSound();
+$('#snd').addEventListener('click',()=>{
+  soundOn=!soundOn;updateSound();
+  if(!soundOn){stopMusic();stopVoices();return}
+  if(!micBusy){audio();updateSound();chime();startMusic()}
+});
 /* Gift opening and cake */
 let opening=false, left=3, finishedCake=false;
 function showStage(id){for(const x of ['gate','cakeStage','main'])$('#'+x).hidden=x!==id;window.scrollTo({top:0,behavior:'instant'});if(id==='main'){$('#progress').hidden=false;updateProgress();observeSections()}else $('#progress').hidden=true}
 $('#openBtn').addEventListener('click',async e=>{if(opening)return;opening=true;$('#openBtn').disabled=true;$('#openBtn').textContent='Opening your gift…';startMusic();chime();$('#gift').classList.add('open');const r=$('#gift').getBoundingClientRect();burst(r.left+r.width/2,r.top+r.height*.47,72,'heart');await wait(1250);showStage('cakeStage');firework(W*.22,H*.24);firework(W*.77,H*.29);$('#micBtn').focus({preventScroll:true})});
 function extinguish(c){if(finishedCake||c.classList.contains('out'))return;c.classList.add('out');c.disabled=true;c.setAttribute('aria-label','Candle extinguished');pop();left--;if(left===0)cakeComplete();else $('#hint').textContent=left+' candle'+(left===1?'':'s')+' left. Keep wishing!'}
 $$('.candle').forEach(c=>c.addEventListener('click',()=>{audio();extinguish(c)}));$('#tapBtn').addEventListener('click',()=>{$$('.candle').forEach(extinguish)});
-function cakeComplete(){if(finishedCake)return;finishedCake=true;stopMic();$('#hint').hidden=true;$('#cakeActions').hidden=true;$('#micPrivacy').hidden=true;$('#cakeDone').hidden=false;burst(W*.5,H*.43,135);firework(W*.5,H*.30,true);if(!reduce){[0,1,2].forEach(i=>setTimeout(()=>firework(W*(.18+i*.32),H*(.17+Math.random()*.18)),i*300));decor('balloon',10)}birthdayTune();$('#continueBtn').focus({preventScroll:true})}
-$('#continueBtn').addEventListener('click',()=>{showStage('main');chime();$('#envelope').focus({preventScroll:true})});
-/* Microphone: user initiated, local-only signal processing, stopped after use.
-   Sustained, above-baseline broadband input triggers a candle; tap remains available. */
-let micContext=null,micSource=null,analyser=null,micRaf=0,micToken=0;
-async function startMic(){
- if(finishedCake)return;if(micStream){stopMic();$('#hint').textContent='Microphone off. Tap the candles to continue.';return}
- if(!navigator.mediaDevices?.getUserMedia){$('#hint').textContent='Microphone unavailable here. Tap the candles instead.';return}
- const token=++micToken;$('#micBtn').disabled=true;$('#micBtn').textContent='Requesting access…';
- try{const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}});if(token!==micToken||finishedCake){stream.getTracks().forEach(t=>t.stop());return}micStream=stream;updateSound();const A=window.AudioContext||window.webkitAudioContext;if(!A)throw Error('Audio unsupported');micContext=new A();await micContext.resume();if(token!==micToken||finishedCake)return;micSource=micContext.createMediaStreamSource(stream);analyser=micContext.createAnalyser();analyser.fftSize=1024;micSource.connect(analyser);const samples=new Float32Array(analyser.fftSize),freq=new Uint8Array(analyser.frequencyBinCount);let baseline=.008,start=performance.now(),highSince=0,last=0;$('#micBtn').textContent='Stop microphone';$('#micBtn').disabled=false;$('#micMeter').hidden=false;$('#hint').textContent='Hold your phone near you. Let the microphone settle, then blow!';
- const loop=t=>{if(!analyser||token!==micToken||finishedCake)return;analyser.getFloatTimeDomainData(samples);analyser.getByteFrequencyData(freq);let rms=Math.sqrt(samples.reduce((a,b)=>a+b*b,0)/samples.length);let low=0,hi=0;const cutoff=Math.max(4,Math.floor(750*analyser.fftSize/micContext.sampleRate));const upper=Math.min(freq.length,Math.floor(8000*analyser.fftSize/micContext.sampleRate));for(let i=1;i<upper;i++){if(i<cutoff)low+=freq[i];else hi+=freq[i]}let broad=(hi/(upper-cutoff||1))/(low/(cutoff-1||1)+1);
- $('#micMeter span').style.width=Math.min(100,rms*480)+'%';
- if(t-start<750)baseline=baseline*.88+rms*.12;else if(rms>Math.max(.035,baseline*2.9)&&broad>.38&&t-last>420){if(!highSince)highSince=t;if(t-highSince>170){let c=$('.candle:not(.out)');if(c)extinguish(c);last=t;highSince=t}}else highSince=0;
- if(analyser&&!finishedCake&&token===micToken)micRaf=requestAnimationFrame(loop)};
- micRaf=requestAnimationFrame(loop);
- }catch(err){if(token!==micToken)return;stopMic();$('#hint').textContent='Microphone access unavailable. Tap each candle or blow them all out with the button.'}
+async function cakeComplete(){
+  if(finishedCake)return;finishedCake=true;
+  const wasRecording=micBusy||!!micStream;
+  const release=stopMic({restart:false});
+  $('#hint').hidden=true;$('#cakeActions').hidden=true;$('#micPrivacy').hidden=true;$('#cakeDone').hidden=false;
+  burst(W*.5,H*.43,135);firework(W*.5,H*.30,true);
+  if(!reduce){[0,1,2].forEach(i=>setTimeout(()=>firework(W*(.18+i*.32),H*(.17+Math.random()*.18)),i*300));decor('balloon',10)}
+  $('#continueBtn').focus({preventScroll:true});
+  await release;
+  // Recording mode is released before the more audible birthday melody starts.
+  if(wasRecording)await restorePlayback();
+  birthdayTune();startMusic();$('#songReplay').disabled=false;
 }
-function stopMic(){micToken++;cancelAnimationFrame(micRaf);micRaf=0;if(micStream)micStream.getTracks().forEach(t=>t.stop());micStream=null;updateSound();try{micSource?.disconnect()}catch{}micSource=null;analyser=null;if(micContext){micContext.close().catch(()=>{});micContext=null}$('#micMeter').hidden=true;$('#micBtn').disabled=false;$('#micBtn').textContent='Enable microphone'}
-$('#micBtn').addEventListener('click',startMic);addEventListener('pagehide',stopMic);document.addEventListener('visibilitychange',()=>{if(document.hidden&&micStream){stopMic();if(!finishedCake)$('#hint').textContent='Microphone stopped while away. Tap or re-enable it to continue.'}});
+$('#songReplay').addEventListener('click',()=>{
+  if(micBusy)return;soundOn=true;audio();updateSound();birthdayTune();startMusic();
+});
+$('#continueBtn').addEventListener('click',()=>{
+  showStage('main');
+  // This additional direct gesture can unlock/resume playback on iOS if needed.
+  if(soundOn&&!micBusy){audio();updateSound();chime();startMusic()}
+  $('#envelope').focus({preventScroll:true});
+});
+/* Microphone: no audio recording, storage or transmission.
+   Listen to the raw signal in a silent graph, set an adaptive noise baseline,
+   and accept short sustained blows. No strict high-frequency test: wind often
+   has mostly low frequencies on phone microphones. */
+let micContext=null,micSource=null,analyser=null,micSilentGain=null,micRaf=0,micToken=0;
+function makeBlowDetector(start){
+  let baseline=.004,aboveSince=null,last=-Infinity;
+  return {
+    ready(now){return now-start>=550},
+    update(rms,now){
+      if(!Number.isFinite(rms))return false;
+      if(now-start<550){baseline=.90*baseline+.10*rms;return false}
+      const threshold=Math.max(.010,baseline*1.55+.002,baseline+.004);
+      if(rms>=threshold){
+        if(aboveSince===null)aboveSince=now;
+        if(now-aboveSince>=100 && now-last>=340){last=now;aboveSince=now;return true}
+      }else{
+        aboveSince=null;
+        // Slowly adapt to changes in the room without absorbing the actual blow.
+        baseline=.985*baseline+.015*rms;
+      }
+      return false;
+    }
+  }
+}
+async function startMic(){
+  if(finishedCake)return;
+  if(micBusy){if(micStream){$('#hint').textContent='Microphone off. Tap the candles to continue.';await stopMic()}return}
+  if(!navigator.mediaDevices?.getUserMedia){$('#hint').textContent='Microphone unavailable here. Tap the candles instead.';return}
+  const A=window.AudioContext||window.webkitAudioContext;
+  if(!A){$('#hint').textContent='Microphone analysis is not supported here. Tap the candles instead.';return}
+  const token=++micToken;
+  micBusy=true;stopMusic();stopVoices();updateSound();
+  $('#micBtn').disabled=true;$('#micBtn').textContent='Requesting access…';
+  try{
+    setAudioMode('play-and-record');
+    // Create and unlock the analyser context from the actual button gesture.
+    micContext=new A();
+    const unlock=micContext.resume().catch(()=>{});
+    const stream=await navigator.mediaDevices.getUserMedia({
+      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:1}}
+    });
+    if(token!==micToken||finishedCake){
+      stream.getTracks().forEach(track=>track.stop());
+      if(!micBusy)setAudioMode('playback');
+      return;
+    }
+    micStream=stream;
+    await Promise.race([unlock,audioDelay(800)]);
+    if(token!==micToken||finishedCake)return;
+    if(micContext.state!=='running'){
+      try{await Promise.race([micContext.resume(),audioDelay(600)])}catch{}
+    }
+    if(token!==micToken||finishedCake)return;
+    if(micContext.state!=='running')throw new Error('Microphone audio did not start');
+    micSource=micContext.createMediaStreamSource(stream);
+    analyser=micContext.createAnalyser();analyser.fftSize=2048;
+    // An explicit zero-gain sink keeps the analyser processing without feedback.
+    micSilentGain=micContext.createGain();micSilentGain.gain.value=0;
+    micSource.connect(analyser);analyser.connect(micSilentGain);micSilentGain.connect(micContext.destination);
+    const floats=new Float32Array(analyser.fftSize),bytes=new Uint8Array(analyser.fftSize);
+    const detector=makeBlowDetector(performance.now());let ready=false;
+    $('#micBtn').textContent='Stop microphone';$('#micBtn').disabled=false;
+    $('#micMeter').hidden=false;$('#micMeter span').style.width='0%';
+    $('#hint').textContent='Getting ready… keep quiet for a moment.';
+    for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{
+      if(token===micToken&&!finishedCake){$('#hint').textContent='Microphone disconnected. Tap the candles or enable it again.';stopMic()}
+    },{once:true});
+    const loop=t=>{
+      if(!analyser||token!==micToken||finishedCake)return;
+      let squares=0;
+      if(typeof analyser.getFloatTimeDomainData==='function'){
+        analyser.getFloatTimeDomainData(floats);
+        for(const value of floats)squares+=value*value;
+      }else{
+        analyser.getByteTimeDomainData(bytes);
+        for(const value of bytes){const normalized=(value-128)/128;squares+=normalized*normalized}
+      }
+      const rms=Math.sqrt(squares/analyser.fftSize);
+      $('#micMeter span').style.width=Math.min(100,rms*1600)+'%';
+      if(!ready&&detector.ready(t)){ready=true;$('#hint').textContent='Make your wish. Now blow gently into the microphone!'}
+      if(detector.update(rms,t)){const candle=$('.candle:not(.out)');if(candle)extinguish(candle)}
+      if(analyser&&!finishedCake&&token===micToken)micRaf=requestAnimationFrame(loop);
+    };
+    micRaf=requestAnimationFrame(loop);
+  }catch(err){
+    if(token!==micToken)return;
+    $('#hint').textContent='Microphone access unavailable. You can still tap each candle or blow them all out.';
+    await stopMic();
+  }
+}
+async function stopMic({restart=true}={}){
+  const token=++micToken,wasBusy=micBusy||!!micStream||!!micContext;
+  cancelAnimationFrame(micRaf);micRaf=0;
+  if(micStream){micStream.getTracks().forEach(track=>track.stop());micStream=null}
+  for(const node of [micSource,analyser,micSilentGain])if(node){try{node.disconnect()}catch{}}
+  micSource=null;analyser=null;micSilentGain=null;
+  const oldContext=micContext;micContext=null;
+  $('#micMeter').hidden=true;
+  if(wasBusy){
+    $('#micBtn').disabled=true;$('#micBtn').textContent='Releasing microphone…';
+    if(oldContext&&oldContext.state!=='closed'){try{await Promise.race([oldContext.close(),audioDelay(350)])}catch{}}
+    if(token!==micToken)return;
+    // Explicit playback audio session and a brief settling delay for iOS.
+    setAudioMode('playback');
+    await audioDelay(550);
+    if(token!==micToken)return;
+  }
+  micBusy=false;setAudioMode('playback');updateSound();
+  $('#micBtn').disabled=false;$('#micBtn').textContent='Enable microphone';
+  if(restart&&!finishedCake&&!document.hidden){await restorePlayback();startMusic()}
+}
+$('#micBtn').addEventListener('click',startMic);
+addEventListener('pagehide',()=>{stopMusic();stopVoices();stopMic({restart:false})});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&micBusy){if(!finishedCake)$('#hint').textContent='Microphone stopped while away. Tap or re-enable it to continue.';stopMic({restart:false})}
+  else if(!document.hidden&&soundOn&&!micBusy&&opening){restorePlayback().then(startMusic)}
+});
 /* The sealed love letter */
 let letterOpen=false,typingTimer=null;
 function finishLetter(){clearInterval(typingTimer);typingTimer=null;$('#letter').textContent=C.letter;$('#sign').classList.add('shown');$('#skipLetter').hidden=true}
