@@ -323,24 +323,44 @@ $('#continueBtn').addEventListener('click',()=>{
    has mostly low frequencies on phone microphones. */
 let micContext=null,micSource=null,analyser=null,micSilentGain=null,micRaf=0,micToken=0;
 function makeBlowDetector(start){
-  let baseline=.004,aboveSince=null,last=-Infinity;
+  // A short, low-percentile calibration avoids a single loud sample making
+  // the microphone insensitive. Detect weak or brief breaths without requiring
+  // high-frequency noise or a long, continuously loud signal.
+  const calibration=[];let noiseRms=0,noisePeak=0,aboveSince=null,triggered=false,calibrated=false;
+  const percentile=(values,q)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor((sorted.length-1)*q)]||0};
   return {
-    ready(now){return now-start>=550},
-    update(rms,now){
-      if(!Number.isFinite(rms))return false;
-      if(now-start<550){baseline=.90*baseline+.10*rms;return false}
-      const threshold=Math.max(.010,baseline*1.55+.002,baseline+.004);
-      if(rms>=threshold){
+    ready(now){return now-start>=300},
+    update(rms,peak,now){
+      if(triggered||!Number.isFinite(rms)||!Number.isFinite(peak))return false;
+      if(now-start<300){
+        calibration.push([rms,peak]);
+        return false;
+      }
+      if(!calibrated){
+        noiseRms=percentile(calibration.map(v=>v[0]),.25);
+        noisePeak=percentile(calibration.map(v=>v[1]),.25);
+        calibrated=true;
+      }
+      const rmsThreshold=Math.max(.0018,noiseRms+Math.max(.0007,noiseRms*.23));
+      const peakThreshold=Math.max(.005,noisePeak+Math.max(.002,noisePeak*.35));
+      const rmsHit=rms>=rmsThreshold;
+      const peakHit=peak>=peakThreshold&&rms>=Math.max(.0012,noiseRms*1.07);
+      if(rmsHit||peakHit){
         if(aboveSince===null)aboveSince=now;
-        if(now-aboveSince>=100 && now-last>=340){last=now;aboveSince=now;return true}
+        const strong=rms>=rmsThreshold*1.65||(peak>=peakThreshold*1.65&&rms>=rmsThreshold*.7);
+        // A strong breath needs only two frames; a softer breath needs about 45ms.
+        if(now-aboveSince>=(strong?15:45)){
+          triggered=true;
+          return true;
+        }
       }else{
         aboveSince=null;
-        // Slowly adapt to changes in the room without absorbing the actual blow.
-        baseline=.985*baseline+.015*rms;
+        noiseRms=.99*noiseRms+.01*rms;
+        noisePeak=.99*noisePeak+.01*peak;
       }
       return false;
     }
-  }
+  };
 }
 async function startMic(){
   if(finishedCake)return;
@@ -378,7 +398,7 @@ async function startMic(){
     micSilentGain=micContext.createGain();micSilentGain.gain.value=0;
     micSource.connect(analyser);analyser.connect(micSilentGain);micSilentGain.connect(micContext.destination);
     const floats=new Float32Array(analyser.fftSize),bytes=new Uint8Array(analyser.fftSize);
-    const detector=makeBlowDetector(performance.now());let ready=false;
+    const detector=makeBlowDetector(performance.now());let ready=false,blowTriggered=false;
     $('#micBtn').textContent='Stop microphone';$('#micBtn').disabled=false;
     $('#micMeter').hidden=false;$('#micMeter span').style.width='0%';
     $('#hint').textContent='Getting ready… keep quiet for a moment.';
@@ -386,19 +406,33 @@ async function startMic(){
       if(token===micToken&&!finishedCake){$('#hint').textContent='Microphone disconnected. Tap the candles or enable it again.';stopMic()}
     },{once:true});
     const loop=t=>{
-      if(!analyser||token!==micToken||finishedCake)return;
-      let squares=0;
+      if(!analyser||token!==micToken||finishedCake||blowTriggered)return;
+      let sum=0,squares=0,min=1,max=-1;
       if(typeof analyser.getFloatTimeDomainData==='function'){
         analyser.getFloatTimeDomainData(floats);
-        for(const value of floats)squares+=value*value;
+        for(const v of floats){sum+=v;squares+=v*v;min=Math.min(min,v);max=Math.max(max,v)}
       }else{
         analyser.getByteTimeDomainData(bytes);
-        for(const value of bytes){const normalized=(value-128)/128;squares+=normalized*normalized}
+        for(const value of bytes){const v=(value-128)/128;sum+=v;squares+=v*v;min=Math.min(min,v);max=Math.max(max,v)}
       }
-      const rms=Math.sqrt(squares/analyser.fftSize);
-      $('#micMeter span').style.width=Math.min(100,rms*1600)+'%';
-      if(!ready&&detector.ready(t)){ready=true;$('#hint').textContent='Make your wish. Now blow gently into the microphone!'}
-      if(detector.update(rms,t)){const candle=$('.candle:not(.out)');if(candle)extinguish(candle)}
+      // Remove DC offset before measuring RMS; peak-to-peak also catches
+      // short and low-frequency puffs which phone microphones may attenuate.
+      const mean=sum/analyser.fftSize;
+      const rms=Math.sqrt(Math.max(0,squares/analyser.fftSize-mean*mean));
+      const peak=(max-min)/2;
+      $('#micMeter span').style.width=Math.min(100,Math.max(rms*3500,peak*850))+'%';
+      if(!ready&&detector.ready(t)){ready=true;$('#hint').textContent='Make your wish. Blow gently once!'}
+      if(detector.update(rms,peak,t)){
+        blowTriggered=true;
+        $('#micMeter span').style.width='100%';
+        $('#hint').textContent='I heard your wish! ✨';
+        // One detected breath extinguishes all remaining candles in a brief
+        // sequence; manual taps still extinguish individual candles.
+        $$('.candle:not(.out)').forEach((c,i)=>setTimeout(()=>{
+          if(token===micToken&&!finishedCake)extinguish(c);
+        },i*100));
+        return;
+      }
       if(analyser&&!finishedCake&&token===micToken)micRaf=requestAnimationFrame(loop);
     };
     micRaf=requestAnimationFrame(loop);
